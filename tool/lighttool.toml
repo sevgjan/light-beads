@@ -1,0 +1,9 @@
+[tool]
+id = "io.github.sevgjan.beads"
+label = "Beads"
+versionCode = 1
+versionName = "0.1.0"
+permissions = ["android.permission.VIBRATE"]
+capabilities = []
+serverPackage = "com.lightos"
+orientation = "portrait"
