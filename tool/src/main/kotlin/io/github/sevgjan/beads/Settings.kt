@@ -58,6 +58,9 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 
+/** How the beads look: all black and white, to suit LightOS. */
+enum class BeadStyle { Classic, Pearl, Onyx, Wood }
+
 /** A counter as saved: its name and the beads in each round. Built-in ones keep their phrases. */
 @Serializable
 data class CounterSpec(val name: String, val rounds: List<Int>)
@@ -68,6 +71,9 @@ class BeadsSettings(private val store: DataStore<Preferences>) {
 
     /** Each bead's tick in ms: 0 is off, then light, medium, strong (as in Watcher). */
     val tick: Flow<Int> = store.data.map { p -> p[TICK]?.takeIf { it in TICKS } ?: TICKS[2] }
+    val style: Flow<BeadStyle> = store.data.map { p -> BeadStyle.entries.firstOrNull { it.name == p[STYLE] } ?: BeadStyle.Classic }
+
+    suspend fun setStyle(s: BeadStyle) = store.edit { it[STYLE] = s.name }
     val strands: Flow<List<Strand>> = store.data.map { p -> specs(p).map(::strandOf) }
 
     suspend fun setTick(ms: Int) = store.edit { it[TICK] = ms }
@@ -81,6 +87,7 @@ class BeadsSettings(private val store: DataStore<Preferences>) {
     companion object {
         private val TICK = intPreferencesKey("tick_ms")
         private val COUNTERS = stringPreferencesKey("counters")
+        private val STYLE = stringPreferencesKey("style")
         /** Under about 15 ms the LP3's motor barely spins up. */
         val TICKS = listOf(0, 15, 25, 40)
         fun tickName(ms: Int) = when (ms) { 0 -> "OFF"; 15 -> "LIGHT"; 40 -> "STRONG"; else -> "MEDIUM" }
@@ -275,7 +282,7 @@ class CounterScreen(sealed: SealedLightActivity, private val settings: BeadsSett
                 }
                 LightBottomBar(
                     listOfNotNull(
-                        if (rounds.size < 10) LightBarButton.Text(text = "ADD ROUND", onClick = { editRound(rounds.size) }) else null,
+                        if (rounds.size < 10) LightBarButton.Text(text = "ADD", onClick = { editRound(rounds.size) }) else null,
                         if (original != null && !builtIn) LightBarButton.Text(text = "DELETE", onClick = ::delete) else null,
                         LightBarButton.Text(text = "SAVE", onClick = ::save),
                     ),

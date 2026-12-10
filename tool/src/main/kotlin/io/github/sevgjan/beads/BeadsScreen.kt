@@ -80,6 +80,12 @@ class BeadsViewModel(private val store: DataStore<Preferences>, private val vibr
     val hidden = MutableStateFlow(false)
     val strands = settings.strands.stateIn(viewModelScope, SharingStarted.Eagerly, Strand.ALL)
     private val tickMs = settings.tick.stateIn(viewModelScope, SharingStarted.Eagerly, BeadsSettings.TICKS[2])
+    val style = settings.style.stateIn(viewModelScope, SharingStarted.Eagerly, BeadStyle.Classic)
+
+    fun nextStyle() {
+        val next = BeadStyle.entries[(style.value.ordinal + 1) % BeadStyle.entries.size]
+        viewModelScope.launch { settings.setStyle(next) }
+    }
 
     init {
         viewModelScope.launch {
@@ -149,6 +155,7 @@ class BeadsScreen(private val sealed: SealedLightActivity) : LightScreen<Unit, B
         val p by viewModel.progress.collectAsState()
         val hidden by viewModel.hidden.collectAsState()
         val strands by viewModel.strands.collectAsState()
+        val style by viewModel.style.collectAsState()
         val s = strands[p.strand.coerceIn(strands.indices)]
         val target = if (p.done) s.items.lastIndex.toFloat() else s.index(p.round, p.n).toFloat()
         val pos by animateFloatAsState(target, spring(dampingRatio = 0.8f, stiffness = 220f), label = "beads")
@@ -158,7 +165,7 @@ class BeadsScreen(private val sealed: SealedLightActivity) : LightScreen<Unit, B
                 LightTopBar(
                     leftButton = LightBarButton.LightIcon(icon = LightIcons.SETTINGS, onClick = { navigateTo(screenFactory = { SettingsScreen(it, sealed, viewModel.settings) }) }),
                     center = LightTopBarCenter.Text("Beads"),
-                    rightButton = LightBarButton.Text(text = if (hidden) "SHOW" else "HIDE", onClick = viewModel::toggleHidden),
+                    rightButton = LightBarButton.Text(text = style.name.uppercase(), onClick = viewModel::nextStyle),
                 )
                 Box(
                     Modifier.weight(1f).fillMaxWidth().clipToBounds()
@@ -183,7 +190,7 @@ class BeadsScreen(private val sealed: SealedLightActivity) : LightScreen<Unit, B
                         },
                 ) {
                     val measurer = androidx.compose.ui.text.rememberTextMeasurer()
-                    Canvas(Modifier.fillMaxHeight().fillMaxWidth(0.5f).align(Alignment.CenterEnd)) { drawStrand(s, pos, measurer) }
+                    Canvas(Modifier.fillMaxHeight().fillMaxWidth(0.5f).align(Alignment.CenterEnd)) { drawStrand(s, pos, measurer, style) }
                     Column(Modifier.fillMaxWidth(0.55f).align(Alignment.CenterStart).padding(start = 1.5f.gridUnitsAsDp())) {
                         LightText(
                             text = when { hidden -> "·"; p.done -> s.total.toString(); else -> p.n.toString() },
@@ -228,7 +235,7 @@ class BeadsScreen(private val sealed: SealedLightActivity) : LightScreen<Unit, B
 }
 
 /** The strand runs down the right half and bows outward; the bead under the thumb sits at the middle. */
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawStrand(s: Strand, pos: Float, measurer: androidx.compose.ui.text.TextMeasurer) {
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawStrand(s: Strand, pos: Float, measurer: androidx.compose.ui.text.TextMeasurer, style: BeadStyle) {
     val h = size.height
     val w = size.width
     val gap = h * 0.08f
@@ -257,7 +264,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawStrand(s: Stran
         if (marker) {
             drawOval(Color.White, Offset(o.x - r * 0.85f, o.y - r * 1.35f), Size(r * 1.7f, r * 2.7f))
         } else {
-            drawCircle(if (current) Color.White else Color(shade * 0.85f, shade * 0.85f, shade * 0.85f), r, o)
+            bead(style, o, r, shade, current, u)
             // Every fifth bead carries its number, like a ruler, so you can see the strand go by.
             val num = s.items[k]
             if (num % 5 == 0 && sc > 0.5f) {
@@ -269,4 +276,31 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawStrand(s: Stran
     // The thumb: a small notch at the middle on the left.
     val t = gap * 0.22f
     drawPath(Path().apply { moveTo(cx - gap * 0.75f, h / 2 - t); lineTo(cx - gap * 0.75f + t * 1.4f, h / 2); lineTo(cx - gap * 0.75f, h / 2 + t); close() }, Color.White)
+}
+
+/** One bead in [style]: [shade] dims it toward the ends of the strand, [u] is its distance from the thumb. */
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.bead(style: BeadStyle, o: Offset, r: Float, shade: Float, current: Boolean, u: Float) {
+    fun grey(v: Float) = Color(v, v, v)
+    when (style) {
+        BeadStyle.Classic -> drawCircle(if (current) Color.White else grey(shade * 0.85f), r, o)
+        BeadStyle.Pearl -> {
+            // Bright beads with a small light catching the top left.
+            drawCircle(if (current) Color.White else grey(0.55f + 0.4f * shade), r, o)
+            drawCircle(grey(if (current) 0.75f else 0.35f + 0.3f * shade), r, o, style = Stroke(r * 0.12f))
+            drawCircle(Color.White.copy(alpha = 0.9f), r * 0.28f, Offset(o.x - r * 0.35f, o.y - r * 0.35f))
+        }
+        BeadStyle.Onyx -> {
+            // Black beads with a thin white rim; the one under the thumb is filled.
+            drawCircle(if (current) Color.White else Color.Black, r, o)
+            drawCircle(if (current) Color.White else grey(0.35f + 0.6f * shade), r, o, style = Stroke(r * 0.16f))
+        }
+        BeadStyle.Wood -> {
+            // A drilled hole across each bead, turning as the strand moves.
+            drawCircle(if (current) Color.White else grey(shade * 0.7f), r, o)
+            val a = u * 0.9f
+            val dx = cos(a) * r * 0.75f
+            val dy = kotlin.math.sin(a) * r * 0.3f
+            drawLine(if (current) grey(0.45f) else Color.Black, Offset(o.x - dx, o.y - dy), Offset(o.x + dx, o.y + dy), r * 0.18f, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+        }
+    }
 }
