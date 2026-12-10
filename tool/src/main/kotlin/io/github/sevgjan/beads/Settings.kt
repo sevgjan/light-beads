@@ -13,6 +13,17 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.zIndex
+import kotlin.math.roundToInt
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -93,87 +104,180 @@ class BeadsSettings(private val store: DataStore<Preferences>) {
     }
 }
 
-/** Tactile strength, and the counters: change their numbers, add your own, delete the ones you added. */
+/** Tactile strength, and the counters: open one to change it, drag the lines on the right to reorder. */
 class SettingsScreen(sealed: SealedLightActivity, private val activity: SealedLightActivity, private val settings: BeadsSettings) : SimpleLightScreen<Unit>(sealed) {
-    // Outlives this screen leaving composition (the keyboard opens on its own screen).
     private val scope = kotlinx.coroutines.MainScope()
-    private var deleting by mutableStateOf(false)
+    private var dragging by mutableStateOf<String?>(null)
+    private var dragY by mutableFloatStateOf(0f)
+    private var rowH by mutableIntStateOf(1)
     override fun onScreenDestroy() { scope.cancel() }
 
-    private fun editNumbers(name: String, current: List<Int>) {
-        editText(title = "$name: beads in each round", text = current.joinToString(" "), singleLine = true, submitLabel = "SAVE") { r ->
-            if (r !is LightTextEditResult.Submitted) return@editText
-            val rounds = BeadsSettings.parseRounds(r.text) ?: return@editText
-            scope.launch { settings.save(settings.specs().map { if (it.name == name) it.copy(rounds = rounds) else it }) }
-        }
-    }
-
-    private fun add() {
-        editText(title = "Name of the counter", text = "", singleLine = true, submitLabel = "NEXT") { r ->
-            if (r !is LightTextEditResult.Submitted) return@editText
-            val name = r.text.trim().take(24).ifEmpty { return@editText }
-            scope.launch {
-                val list = settings.specs()
-                if (list.any { it.name.equals(name, ignoreCase = true) }) return@launch
-                settings.save(list + CounterSpec(name, listOf(33)))
-                editNumbers(name, listOf(33))
-            }
-        }
-    }
+    private fun open(spec: CounterSpec?) = navigateTo(screenFactory = { CounterScreen(it, settings, spec) })
 
     @Composable
     override fun Content() {
         val themeColors by LightThemeController.colors.collectAsState()
         val tick by settings.tick.collectAsState(initial = BeadsSettings.TICKS[2])
-        val strands by settings.strands.collectAsState(initial = emptyList())
+        val saved by settings.strands.collectAsState(initial = emptyList())
+        // A working copy while a row is dragged; saved when it's let go.
+        var order by remember(saved) { mutableStateOf(saved.map { CounterSpec(it.name, it.rounds) }) }
         LightTheme(colors = themeColors) {
             Column(Modifier.fillMaxSize().background(LightThemeTokens.colors.background)) {
                 LightTopBar(
                     leftButton = LightBarButton.LightIcon(icon = LightIcons.BACK, onClick = { goBack(Unit) }),
-                    center = LightTopBarCenter.Text(if (deleting) "Tap one to delete" else "Settings"),
+                    center = LightTopBarCenter.Text("Settings"),
                 )
-                LightScrollView(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 1f.gridUnitsAsDp())) {
+                Column(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 1f.gridUnitsAsDp())) {
                     LightText(text = "Tactile", variant = LightTextVariant.Fine, lighten = true, modifier = Modifier.padding(top = 0.5f.gridUnitsAsDp()))
-                    Row(Modifier.fillMaxWidth().padding(vertical = 0.5f.gridUnitsAsDp())) {
+                    Row(Modifier.fillMaxWidth().padding(vertical = 0.5f.gridUnitsAsDp()), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.SpaceBetween) {
                         BeadsSettings.TICKS.forEach { ms ->
                             Column(
-                                Modifier.weight(1f).lightClickable {
+                                Modifier.width(androidx.compose.foundation.layout.IntrinsicSize.Max).lightClickable {
                                     scope.launch { settings.setTick(ms) }
                                     if (ms > 0) activity.vibrator.vibrate(kotlin.time.Duration.parse("${ms}ms"))
                                 },
                                 horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
                                 LightText(text = BeadsSettings.tickName(ms).lowercase().replaceFirstChar { it.uppercase() }, variant = LightTextVariant.Copy, lighten = ms != tick, maxLines = 1)
-                                androidx.compose.foundation.layout.Box(Modifier.padding(top = 6.dp).width(2.5f.gridUnitsAsDp()).height(3.dp).background(if (ms == tick) Color.White else Color.Transparent))
+                                androidx.compose.foundation.layout.Box(Modifier.padding(top = 6.dp).fillMaxWidth().height(3.dp).background(if (ms == tick) Color.White else Color.Transparent))
                             }
                         }
                     }
                     LightText(text = "Counters", variant = LightTextVariant.Fine, lighten = true, modifier = Modifier.padding(top = 1f.gridUnitsAsDp()))
-                    strands.forEach { s ->
-                        val removable = !BeadsSettings.isBuiltIn(s.name)
+                    // Keyed by name, so the dragged row keeps its gesture as it moves past others.
+                    order.forEach { c -> androidx.compose.runtime.key(c.name) {
+                        val moving = c.name == dragging
                         Row(
-                            Modifier.fillMaxWidth().lightClickable {
-                                when {
-                                    !deleting -> editNumbers(s.name, s.rounds)
-                                    removable && strands.size > 1 -> scope.launch { settings.save(settings.specs().filter { it.name != s.name }) }
-                                }
-                            }.padding(vertical = 0.6f.gridUnitsAsDp()),
+                            Modifier.fillMaxWidth().zIndex(if (moving) 1f else 0f)
+                                .graphicsLayer { translationY = if (moving) dragY else 0f }
+                                .background(if (moving) Color(0xFF1A1A1A) else Color.Transparent)
+                                .onSizeChanged { rowH = it.height.coerceAtLeast(1) },
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            LightText(text = s.name, variant = LightTextVariant.Copy, lighten = deleting && !removable, modifier = Modifier.weight(1f))
-                            LightText(
-                                text = if (deleting && removable) "DELETE" else BeadsSettings.roundsText(s.rounds),
-                                variant = if (deleting && removable) LightTextVariant.Button else LightTextVariant.Copy,
-                                lighten = !(deleting && removable),
-                            )
+                            Row(Modifier.weight(1f).lightClickable { open(c) }.padding(vertical = 0.6f.gridUnitsAsDp()), verticalAlignment = Alignment.CenterVertically) {
+                                LightText(text = c.name, variant = LightTextVariant.Copy, modifier = Modifier.weight(1f))
+                                LightText(text = BeadsSettings.roundsText(c.rounds), variant = LightTextVariant.Copy, lighten = true)
+                            }
+                            // The grip: drag it up or down, as in the toolbox.
+                            Canvas(
+                                Modifier.padding(start = 0.6f.gridUnitsAsDp()).width(1.4f.gridUnitsAsDp()).height(1.4f.gridUnitsAsDp())
+                                    .pointerInput(c.name) {
+                                        detectDragGestures(
+                                            onDragStart = { dragging = c.name; dragY = 0f },
+                                            onDrag = { ch, d ->
+                                                ch.consume()
+                                                dragY += d.y
+                                                val from = order.indexOfFirst { it.name == dragging }
+                                                if (from >= 0) {
+                                                    val to = (from + (dragY / rowH).roundToInt()).coerceIn(order.indices)
+                                                    if (to != from) {
+                                                        order = order.toMutableList().apply { add(to, removeAt(from)) }
+                                                        dragY -= (to - from) * rowH
+                                                    }
+                                                }
+                                            },
+                                            onDragEnd = { dragging = null; dragY = 0f; val o = order; scope.launch { settings.save(o) } },
+                                            onDragCancel = { dragging = null; dragY = 0f },
+                                        )
+                                    },
+                            ) {
+                                val w = size.width * 0.62f
+                                val x0 = (size.width - w) / 2
+                                for (k in -1..1) {
+                                    val y = size.height / 2 + k * size.height * 0.2f
+                                    drawLine(Color(0xFFAAAAAA), Offset(x0, y), Offset(x0 + w, y), 4f)
+                                }
+                            }
+                        }
+                    } }
+                    LightText(text = "Tap a counter to change it; drag the lines to reorder.", variant = LightTextVariant.Fine, lighten = true, modifier = Modifier.padding(vertical = 0.6f.gridUnitsAsDp()))
+                }
+                LightBottomBar(listOf(LightBarButton.Text(text = "ADD COUNTER", onClick = { open(null) })))
+            }
+        }
+    }
+}
+
+/** One counter: its name and its rounds, each round's beads set on its own. New ones start with one round. */
+class CounterScreen(sealed: SealedLightActivity, private val settings: BeadsSettings, private val original: CounterSpec?) : SimpleLightScreen<Unit>(sealed) {
+    private val scope = kotlinx.coroutines.MainScope()
+    private val builtIn = original != null && BeadsSettings.isBuiltIn(original.name)
+    private var name by mutableStateOf(original?.name ?: "")
+    private var rounds by mutableStateOf(original?.rounds ?: listOf(33))
+    private var note by mutableStateOf<String?>(null)
+    override fun onScreenDestroy() { scope.cancel() }
+
+    private fun editName() {
+        if (builtIn) return
+        editText(title = "Name of the counter", text = name, singleLine = true, submitLabel = "DONE") { r ->
+            if (r is LightTextEditResult.Submitted) { name = r.text.trim().take(24); note = null }
+        }
+    }
+
+    /** Index [i] of the rounds, or a new round at the end when [i] is past them. Clearing it removes the round. */
+    private fun editRound(i: Int) {
+        val adding = i >= rounds.size
+        val start = if (adding) rounds.lastOrNull() ?: 33 else rounds[i]
+        editText(title = if (adding) "Beads in round ${i + 1}" else "Beads in round ${i + 1} (clear to remove)", text = "$start", singleLine = true, submitLabel = "DONE") { r ->
+            if (r !is LightTextEditResult.Submitted) return@editText
+            val n = r.text.filter { it.isDigit() }.take(3).toIntOrNull()
+            rounds = when {
+                n == null || n == 0 -> if (adding || rounds.size == 1) rounds else rounds.filterIndexed { k, _ -> k != i }
+                adding -> rounds + n
+                else -> rounds.mapIndexed { k, v -> if (k == i) n else v }
+            }
+        }
+    }
+
+    private fun save() {
+        val n = name.trim()
+        if (n.isEmpty()) { note = "give it a name first"; return }
+        scope.launch {
+            val list = settings.specs()
+            if (list.any { it.name.equals(n, ignoreCase = true) && it.name != original?.name }) { note = "there's already a counter called $n"; return@launch }
+            val spec = CounterSpec(n, rounds)
+            settings.save(if (original == null) list + spec else list.map { if (it.name == original.name) spec else it })
+            goBack(Unit)
+        }
+    }
+
+    private fun delete() {
+        val o = original ?: return
+        scope.launch { settings.save(settings.specs().filter { it.name != o.name }); goBack(Unit) }
+    }
+
+    @Composable
+    override fun Content() {
+        val themeColors by LightThemeController.colors.collectAsState()
+        LightTheme(colors = themeColors) {
+            Column(Modifier.fillMaxSize().background(LightThemeTokens.colors.background)) {
+                LightTopBar(
+                    leftButton = LightBarButton.LightIcon(icon = LightIcons.BACK, onClick = { goBack(Unit) }),
+                    center = LightTopBarCenter.Text(if (original == null) "New counter" else original.name),
+                )
+                LightScrollView(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 1f.gridUnitsAsDp())) {
+                    Row(Modifier.fillMaxWidth().lightClickable(onClick = ::editName).padding(vertical = 0.7f.gridUnitsAsDp())) {
+                        LightText(text = "Name", variant = LightTextVariant.Copy, lighten = true, modifier = Modifier.weight(1f))
+                        LightText(text = name.ifEmpty { "tap to name it" }, variant = LightTextVariant.Copy, lighten = name.isEmpty() || builtIn)
+                    }
+                    rounds.forEachIndexed { i, n ->
+                        Row(Modifier.fillMaxWidth().lightClickable { editRound(i) }.padding(vertical = 0.7f.gridUnitsAsDp())) {
+                            LightText(text = if (rounds.size == 1) "Beads" else "Round ${i + 1}", variant = LightTextVariant.Copy, lighten = true, modifier = Modifier.weight(1f))
+                            LightText(text = "$n", variant = LightTextVariant.Copy)
                         }
                     }
-                    LightText(text = "Tap a counter to change its numbers.", variant = LightTextVariant.Fine, lighten = true, modifier = Modifier.padding(vertical = 0.6f.gridUnitsAsDp()))
+                    LightText(
+                        text = note ?: "${rounds.sum()} beads in all. Tap a number to change it.",
+                        variant = LightTextVariant.Fine,
+                        lighten = note == null,
+                        modifier = Modifier.padding(vertical = 0.6f.gridUnitsAsDp()),
+                    )
                 }
                 LightBottomBar(
                     listOfNotNull(
-                        LightBarButton.Text(text = "ADD", onClick = ::add),
-                        if (strands.any { !BeadsSettings.isBuiltIn(it.name) } || deleting) LightBarButton.Text(text = if (deleting) "DONE" else "DELETE", onClick = { deleting = !deleting }) else null,
+                        if (rounds.size < 10) LightBarButton.Text(text = "ADD ROUND", onClick = { editRound(rounds.size) }) else null,
+                        if (original != null && !builtIn) LightBarButton.Text(text = "DELETE", onClick = ::delete) else null,
+                        LightBarButton.Text(text = "SAVE", onClick = ::save),
                     ),
                 )
             }

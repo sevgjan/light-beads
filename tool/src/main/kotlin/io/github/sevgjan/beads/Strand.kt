@@ -32,8 +32,6 @@ data class Strand(
                 listOf("Subhan Allah", "Alhamdulillah", "Allahu akbar"),
                 listOf("سُبْحَانَ ٱللَّٰهِ", "ٱلْحَمْدُ لِلَّٰهِ", "ٱللَّٰهُ أَكْبَرُ"),
             ),
-            Strand("Rosary", List(5) { 10 }, listOf("First decade", "Second decade", "Third decade", "Fourth decade", "Fifth decade")),
-            Strand("Mala", listOf(108), listOf("One round")),
             Strand("Hundred", listOf(100), listOf("Count to a hundred")),
         )
     }

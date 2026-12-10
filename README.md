@@ -8,10 +8,10 @@ Prayer beads for the Light Phone III. Each turn of the scroll wheel slides one b
   <img src="screenshots/settings.png" width="240" alt="Settings: tactile strength and counters">
 </p>
 
-- **Strands:** Tasbih after prayer (33 Subhan Allah, 33 Alhamdulillah, 34 Allahu akbar), the five decades of a rosary, a 108-bead mala, or a plain hundred. The bottom-left button switches strand; every fifth bead carries its number as it goes by.
+- **Counters:** Tasbih after prayer (33 Subhan Allah, 33 Alhamdulillah, 34 Allahu akbar) or a plain hundred, plus any you make. The bottom-left button switches strand; every fifth bead carries its number as it goes by.
 - **Counting:** turn the wheel, tap the screen, or slide the beads down with a finger. Turning back (or volume down) takes a bead off if you slip.
 - **By feel:** press the wheel or **HIDE** to hide the number. A short tap for each bead, a double pulse at each marker bead, a long one at the end.
-- **Settings** (top left): the tick's strength (off, light, medium, strong), the numbers of each counter (say 33 / 33 / 33), and counters of your own.
+- **Settings** (top left): the tick's strength (off, light, medium, strong), your counters, in the order you drag them to. Open one to change its rounds, or **ADD COUNTER** to make your own, round by round (say 10, 10 and 15).
 - Your place is saved, so closing the tool or a call never loses the count. **RESET** starts the strand again.
 
 ## Privacy
